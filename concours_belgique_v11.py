@@ -884,12 +884,117 @@ with tab2:
         st.link_button("Ouvrir", u, key=f"perso_{i}")
     st.caption("La liste personnelle n'est pas sauvegardée durablement.")
 
+@st.cache_data(ttl=86400, show_spinner=False)
+def chercher_pistes_reponse_wikipedia(question):
+    """Résultats documentés, jamais une réponse inventée ou une fausse certitude."""
+    base = "https://fr.wikipedia.org/w/api.php"
+    entetes = {"User-Agent": "ConcoursBelgiqueV11/1.0 (recherche encyclopedique)"}
+
+    def api(parametres):
+        adresse = base + "?" + "&".join(
+            quote_plus(str(cle)) + "=" + quote_plus(str(valeur))
+            for cle, valeur in parametres.items()
+        )
+        with urlopen(Request(adresse, headers=entetes), timeout=7) as reponse:
+            return json.loads(reponse.read(600000).decode("utf-8"))
+
+    recherche = api({
+        "action": "query", "list": "search", "srsearch": question[:250],
+        "srlimit": 4, "srnamespace": 0, "format": "json", "utf8": 1,
+    })
+    trouves = (recherche.get("query") or {}).get("search") or []
+    if not trouves:
+        return []
+    ids = [str(x["pageid"]) for x in trouves[:3] if x.get("pageid")]
+    if not ids:
+        return []
+    details = api({
+        "action": "query", "prop": "extracts|info",
+        "exintro": 1, "explaintext": 1, "inprop": "url",
+        "pageids": "|".join(ids), "format": "json", "utf8": 1,
+    })
+    pages = (details.get("query") or {}).get("pages") or {}
+    pistes = []
+    for identifiant in ids:
+        page = pages.get(identifiant) or {}
+        extrait = " ".join((page.get("extract") or "").split())
+        if not extrait:
+            continue
+        pistes.append({
+            "titre": page.get("title") or "Article Wikipédia",
+            "extrait": extrait[:650],
+            "url": page.get("fullurl") or
+                   ("https://fr.wikipedia.org/?curid=" + identifiant),
+        })
+    return pistes
+
+
 with tab3:
-    st.subheader("Aide aux réponses")
-    q = st.text_area("Question du concours")
-    if q.strip():
-        st.link_button("Vérifier sur Internet",
-            "https://www.google.com/search?q=" + quote_plus(q))
+    st.subheader("💡 Aide aux réponses des concours")
+    st.caption(
+        "Copie une question : la V11 recherche des informations dans Wikipédia "
+        "et te donne des liens pour vérifier. Elle ne peut pas garantir la réponse."
+    )
+    with st.form("formulaire_reponse_v11"):
+        q = st.text_area(
+            "Question du concours",
+            placeholder="Exemple : Dans quelle ville se trouve l'Atomium ?",
+            height=110, key="question_reponse_v11",
+        )
+        site_concours = st.text_input(
+            "Site organisateur ou nom de la marque (facultatif)",
+            placeholder="Exemple : Radio Contact",
+            key="site_question_reponse_v11",
+        )
+        lancer = st.form_submit_button("🔎 Rechercher des pistes de réponse")
+    if lancer:
+        if not q.strip():
+            st.warning("Écris d'abord la question du concours.")
+        else:
+            st.session_state.question_recherche_v11 = q.strip()
+            st.session_state.site_recherche_v11 = site_concours.strip()
+            with st.spinner("Recherche d'informations…"):
+                try:
+                    st.session_state.pistes_reponse_v11 = chercher_pistes_reponse_wikipedia(q.strip())
+                    st.session_state.erreur_reponse_v11 = False
+                except (HTTPError, URLError, TimeoutError, ValueError, KeyError, OSError):
+                    st.session_state.pistes_reponse_v11 = []
+                    st.session_state.erreur_reponse_v11 = True
+
+    question_affichee = st.session_state.get("question_recherche_v11", "")
+    if question_affichee:
+        st.markdown("#### Résultats à vérifier")
+        if st.session_state.get("erreur_reponse_v11"):
+            st.warning("La recherche automatique est temporairement indisponible.")
+        pistes = st.session_state.get("pistes_reponse_v11") or []
+        if pistes:
+            st.info(
+                "Ce sont des informations encyclopédiques, pas une réponse "
+                "automatiquement validée pour le concours. Vérifie le contexte et la date."
+            )
+            for piste in pistes:
+                with st.expander("📖 " + piste["titre"], expanded=False):
+                    st.write(piste["extrait"])
+                    st.link_button("🔗 Vérifier la source Wikipédia", piste["url"])
+                    st.caption("Tu peux sélectionner le texte ci-dessus pour le copier.")
+        elif not st.session_state.get("erreur_reponse_v11"):
+            st.info("Aucune information encyclopédique trouvée. Essaie une recherche ciblée ci-dessous.")
+
+        recherche_site = st.session_state.get("site_recherche_v11", "")
+        if recherche_site:
+            st.link_button(
+                "🔍 Rechercher sur le site ou la marque",
+                "https://www.google.com/search?q=" +
+                quote_plus(question_affichee + " " + recherche_site),
+            )
+        st.link_button(
+            "🌐 Vérifier la question complète sur Internet",
+            "https://www.google.com/search?q=" + quote_plus(question_affichee),
+        )
+        st.caption(
+            "Pour une question liée à une promotion, un règlement, un prix ou une "
+            "actualité récente, privilégie le site officiel de l'organisateur."
+        )
 
 
 def categorie_cadeau_estimee(titre):
