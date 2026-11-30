@@ -892,6 +892,36 @@ with tab3:
             "https://www.google.com/search?q=" + quote_plus(q))
 
 
+def categorie_cadeau_estimee(titre):
+    """Catégorie indicative fondée sur le titre, jamais sur une valeur inventée."""
+    t = titre.casefold()
+    groupes = (
+        ("Voyage ou séjour", ("voyage", "séjour", "sejour", "week-end", "vacances", "croisière", "croisiere", "hôtel", "hotel")),
+        ("Voiture ou gros équipement", ("voiture", "auto ", "véhicule", "vehicule", "scooter", "vélo électrique", "velo electrique", "moto", "cuisine équipée")),
+        ("High-tech", ("iphone", "smartphone", "tablette", "ipad", "ordinateur", "console", "playstation", "ps5", "télévision", "tv ", "casque")),
+        ("Bon d'achat ou argent", ("bon d'achat", "carte cadeau", "chèque", "cheque", "euros", "cash", "argent")),
+        ("Spectacle, cinéma ou billets", ("cinéma", "cinema", "concert", "festival", "spectacle", "place", "billet", "ticket", "entrée", "entree")),
+        ("Produit ou coffret", ("coffret", "panier", "produit", "parfum", "beauté", "beaute", "chocolat", "livre", "repas")),
+    )
+    for categorie_nom, mots in groupes:
+        if any(mot in t for mot in mots):
+            return categorie_nom
+    return "Autre cadeau / inconnu"
+
+
+def profil_organisateur_estimation(concours):
+    """L'adresse du forum n'identifie PAS l'organisateur du concours."""
+    if not concours:
+        return "Site local ou petit organisateur", False
+    hote = (urlparse(str(concours.get("url") or "")).hostname or "").casefold()
+    if hote.startswith("www."):
+        hote = hote[4:]
+    if hote == "radiocontact.be":
+        return "Média / radio à large audience", True
+    # Le forum n'est pas l'organisateur du concours.
+    return "Site local ou petit organisateur", False
+
+
 with tab4:
     st.subheader("🎯 Aide aux questions subsidiaires")
     st.info("Ces nombres sont des estimations fondées sur des hypothèses, pas des données réelles du concours.")
@@ -971,22 +1001,83 @@ with tab4:
         value=date.fromordinal(date.today().toordinal() + 14),
         key="sub_fin"
     )
-    audience = st.selectbox(
-        "Popularité supposée du concours",
-        ["Petit concours", "Concours moyen", "Concours très connu"],
-        index=1, key="sub_audience"
+    st.markdown("#### 3. Affiner selon le site et le cadeau")
+    profil_suggere, organisateur_identifie = profil_organisateur_estimation(concours_choisi)
+    profils = [
+        "Site local ou petit organisateur",
+        "Site régional ou marque spécialisée",
+        "Média / radio à large audience",
+        "Grande marque ou concours national",
+    ]
+    if concours_choisi and not organisateur_identifie:
+        st.caption(
+            "⚠️ Le lien Fou de Concours désigne le forum, pas le site organisateur. "
+            "Choisis ci-dessous la taille réelle du site qui offre le cadeau."
+        )
+    else:
+        st.caption("Profil proposé d'après le domaine officiel du concours. Tu peux le modifier.")
+    organisateur = st.selectbox(
+        "Site organisateur (audience estimée)",
+        profils,
+        index=profils.index(profil_suggere),
+        key=f"sub_organisateur_{selection}",
     )
-    visiteurs_supposes = {
-        "Petit concours": 200,
-        "Concours moyen": 1000,
-        "Concours très connu": 5000,
-    }[audience]
+    visites_jour = {
+        "Site local ou petit organisateur": 300,
+        "Site régional ou marque spécialisée": 1300,
+        "Média / radio à large audience": 6000,
+        "Grande marque ou concours national": 15000,
+    }[organisateur]
+
+    cadeaux = [
+        "Autre cadeau / inconnu",
+        "Spectacle, cinéma ou billets",
+        "Produit ou coffret",
+        "Bon d'achat ou argent",
+        "High-tech",
+        "Voyage ou séjour",
+        "Voiture ou gros équipement",
+    ]
+    cadeau_suggere = categorie_cadeau_estimee(concours_choisi["titre"] if concours_choisi else "")
+    cadeau = st.selectbox(
+        "Type de cadeau à gagner",
+        cadeaux,
+        index=cadeaux.index(cadeau_suggere),
+        key=f"sub_cadeau_{selection}",
+    )
+    attrait_cadeau = {
+        "Autre cadeau / inconnu": 1.0,
+        "Spectacle, cinéma ou billets": 0.7,
+        "Produit ou coffret": 0.9,
+        "Bon d'achat ou argent": 1.25,
+        "High-tech": 1.5,
+        "Voyage ou séjour": 1.9,
+        "Voiture ou gros équipement": 2.6,
+    }[cadeau]
+
+    valeur_cadeau = st.number_input(
+        "Valeur approximative du lot (€) — facultatif",
+        min_value=0, max_value=100000, value=0, step=25,
+        help="0 = valeur inconnue. Indique uniquement un montant présent dans le concours ou que tu connais.",
+        key=f"sub_valeur_cadeau_{selection}",
+    )
+    valeur_facteur = 1.0 if valeur_cadeau == 0 else min(1.7, max(0.7, (valeur_cadeau / 150) ** 0.18))
+    difficulte = st.selectbox(
+        "Difficulté de participation",
+        ["Formulaire simple", "Questions à rechercher", "Achat ou effort particulier"],
+        key=f"sub_difficulte_{selection}",
+    )
+    effort_facteur = {
+        "Formulaire simple": 1.0,
+        "Questions à rechercher": 0.6,
+        "Achat ou effort particulier": 0.2,
+    }[difficulte]
     st.caption(
-        f"Hypothèse pour ce choix : {visiteurs_supposes:,} visiteurs par jour."
-        " Ce n'est pas une mesure réelle."
+        f"Hypothèse de départ : {visites_jour:,} visites par jour sur la page du concours "
+        "(valeur illustrative, pas une audience mesurée)."
     )
     participation = st.slider(
-        "Pourcentage supposé des visiteurs qui participent",
+        "Part supposée de visiteurs participant (%)",
         0.1, 10.0, 2.0, step=0.1, key="sub_taux"
     )
     if st.button("🏆 Proposer mon nombre", key="sub_calcul"):
@@ -1003,20 +1094,31 @@ with tab4:
         ):
             st.warning("Je ne propose pas de nombre : il faut d'abord vérifier la nature de cette question.")
         else:
-            estimation = round(jours * visiteurs_supposes * participation / 100)
-            proposition = max(1, estimation + 7)
-            st.metric("Nombre proposé (estimation)", f"{proposition:,}".replace(",", " "))
+            # Modèle d'hypothèses : audience du site x attrait du cadeau x effort.
+            # Le nombre reste une estimation et n'est jamais présenté comme observé.
+            estimation = max(1, round(
+                jours * visites_jour * participation / 100
+                * attrait_cadeau * valeur_facteur * effort_facteur
+            ))
+            bas = max(1, round(estimation * 0.3))
+            haut = max(bas + 1, round(estimation * 2.5))
+            st.metric("Nombre central estimé", f"{estimation:,}".replace(",", " "))
             st.write(f"Durée : {jours} jours")
-            st.write("Estimation centrale avant ajustement :", f"{estimation:,}".replace(",", " "))
-            st.write("Scénario bas :", round(estimation / 2))
-            st.write("Scénario haut :", estimation * 2)
-            st.caption("Le petit ajustement de +7 ne donne aucun avantage statistique prouvé.")
+            st.write("Site :", organisateur)
+            st.write("Cadeau :", cadeau)
+            st.write("Scénario bas :", f"{bas:,}".replace(",", " "))
+            st.write("Scénario haut :", f"{haut:,}".replace(",", " "))
+            st.caption(
+                "Calcul : durée × audience hypothétique du site × taux de participation "
+                "× attrait du cadeau × valeur du lot (si connue) × difficulté."
+            )
             st.warning(
-                "Aucune donnée sur les participations réelles n'est disponible ici. "
-                "Ce résultat est une simulation et peut être très éloigné de la bonne réponse."
+                "Attention : ces chiffres ne proviennent pas des statistiques du concours. "
+                "Le résultat peut être très différent du nombre réel, particulièrement "
+                "si une personne peut participer plusieurs fois."
             )
 
-    st.markdown("#### 3. Enregistrer ma participation")
+    st.markdown("#### 4. Enregistrer ma participation")
     if concours_choisi:
         st.caption("Écris le nombre que tu as réellement envoyé au concours.")
         nombre_envoye = st.text_input("Nombre envoyé", key="sub_nombre_envoye")
