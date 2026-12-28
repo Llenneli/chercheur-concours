@@ -559,6 +559,70 @@ def restaurer_connexion_navigateur():
 
 restaurer_connexion_navigateur()
 
+def est_ancienne_adresse_fdc(url):
+    """Ancienne structure de forum remplacée ; ne touche pas aux concours actuels."""
+    if not isinstance(url, str):
+        return False
+    analyse = urlparse(url)
+    return (
+        (analyse.hostname or "").casefold().removeprefix("www.") == "foudeconcours.com"
+        and analyse.path.casefold().startswith("/forum/concours/")
+    )
+
+
+def apercu_nettoyage_anciens_concours():
+    """Lire les listes du profil, sans toucher au carnet des participations."""
+    profil = requete_supabase("/auth/v1/user")
+    metadata = (profil or {}).get("user_metadata") or {}
+    cles = (
+        "concours_ignores_v11",
+        "concours_vus_v11",
+        "concours_nouveaux_en_attente_v11",
+    )
+    anciennes = {}
+    for cle in cles:
+        valeurs = metadata.get(cle)
+        if isinstance(valeurs, list):
+            anciennes[cle] = [v for v in valeurs if est_ancienne_adresse_fdc(v)]
+        else:
+            anciennes[cle] = []
+    return anciennes
+
+
+def nettoyer_anciennes_adresses_fdc():
+    """Enlever uniquement les URL obsolètes des listes, jamais les participations.
+
+    Relit les données immédiatement avant modification afin de préserver les
+    changements qui auraient eu lieu entre l'aperçu et le clic.
+    """
+    profil = requete_supabase("/auth/v1/user")
+    metadata = (profil or {}).get("user_metadata") or {}
+    changements = {}
+    compteurs = {}
+    for cle in (
+        "concours_ignores_v11",
+        "concours_vus_v11",
+        "concours_nouveaux_en_attente_v11",
+    ):
+        valeurs = metadata.get(cle)
+        if not isinstance(valeurs, list):
+            continue
+        propres = [v for v in valeurs if not est_ancienne_adresse_fdc(v)]
+        if len(propres) != len(valeurs):
+            changements[cle] = propres
+            compteurs[cle] = len(valeurs) - len(propres)
+    if changements:
+        reponse = requete_supabase("/auth/v1/user", "PUT", {"data": changements})
+        apres = ((reponse or {}).get("user_metadata") or {})
+        for cle, valeurs in changements.items():
+            if apres.get(cle) != valeurs:
+                raise RuntimeError("Supabase n'a pas confirmé le nettoyage.")
+    # Recharger les listes désormais plus légères depuis Supabase.
+    st.session_state.pop("repere_nouveaux_v11", None)
+    st.session_state.pop("concours_ignores_v11", None)
+    return compteurs
+
+
 def lire_concours_ignores():
     """Choix personnels enregistrés dans les métadonnées du compte Supabase."""
     if not st.session_state.get("sb_access_token"):
@@ -762,6 +826,39 @@ def afficher_liste_concours():
             st.caption("Impossible de retrouver pour le moment les concours masqués.")
     else:
         st.info("Pour enregistrer et retrouver les concours déjà joués, connecte-toi d'abord dans l'onglet 📒 Participations.")
+    if connecte:
+        with st.expander("🧹 Nettoyer les anciens concours retirés du forum"):
+            st.caption(
+                "Nettoie seulement les anciennes adresses Fou de Concours dans "
+                "les listes « pas intéressée », « déjà vus » et « nouveaux ». "
+                "Le carnet des participations n'est jamais modifié."
+            )
+            if st.button("🔎 Vérifier les anciennes adresses", key="apercu_anciens_fdc_v11"):
+                try:
+                    anciennes = apercu_nettoyage_anciens_concours()
+                    st.session_state.apercu_anciens_fdc_v11 = {
+                        cle: len(valeurs) for cle, valeurs in anciennes.items()
+                    }
+                except RuntimeError as erreur:
+                    st.warning("Supabase ne permet pas encore le nettoyage : " + str(erreur))
+            apercu = st.session_state.get("apercu_anciens_fdc_v11")
+            if isinstance(apercu, dict):
+                total = sum(apercu.values())
+                st.write(f"**{total} anciennes adresse(s) retrouvée(s)**")
+                st.caption(
+                    "Les concours récents, les autres concours refusés et "
+                    "toutes tes participations sont conservés."
+                )
+                if total and st.button("✅ Supprimer uniquement ces anciennes adresses", key="confirmer_nettoyage_fdc_v11"):
+                    try:
+                        compteurs = nettoyer_anciennes_adresses_fdc()
+                        st.session_state.pop("apercu_anciens_fdc_v11", None)
+                        st.success(
+                            f"{sum(compteurs.values())} anciennes adresse(s) retirée(s) des listes."
+                        )
+                        st.rerun(scope="fragment")
+                    except RuntimeError as erreur:
+                        st.error("Nettoyage non confirmé : " + str(erreur))
     if st.button("🔄 Actualiser maintenant", key="rafraichir_forum"):
         chercher_foudeconcours.clear()
         decouvrir_rubriques_fdc.clear()
