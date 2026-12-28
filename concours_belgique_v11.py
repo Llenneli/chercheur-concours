@@ -113,21 +113,76 @@ def date_dans_titre(titre):
 
 FDC_SECTIONS = [
     ("Fou de Concours — Belgique",
-     "https://www.foudeconcours.com/forum/concours/concours-belges-pour-les-belges"),
+     "https://www.foudeconcours.com/"),
     ("Fou de Concours — Étranger pour les Belges",
-     "https://www.foudeconcours.com/forum/concours/concours-%C3%A3%C2%A9trangers-pour-les-belges"),
+     "https://www.foudeconcours.com/"),
 ]
 
-@st.cache_data(ttl=1800)
-def sources_regulieres():
-    """Adresses publiques des rubriques périodiques, sans étape de découverte."""
-    base = "https://www.foudeconcours.com/forum/concours/concours-r%C3%A3%C2%A9guliers"
-    sources = [
-        ("Fou de Concours — Journaliers", base + "/concours-journaliers"),
-        ("Fou de Concours — Mensuels", base + "/concours-mensuels"),
-    ]
-    return sources, []
 
+def libelle_fdc_normalise(texte):
+    """Comparer les intitulés malgré les accents et espaces du nouveau forum."""
+    import unicodedata
+    texte = unicodedata.normalize("NFKD", str(texte or "")).casefold()
+    return " ".join("".join(c for c in texte if not unicodedata.combining(c)).split())
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def decouvrir_rubriques_fdc():
+    """Découvrir les adresses depuis le forum lui-même, sans URL de catégorie codée en dur."""
+    base = "https://www.foudeconcours.com/"
+    noms = {
+        "Fou de Concours — Belgique": "concours belges pour les belges",
+        "Fou de Concours — Étranger pour les Belges": "concours etrangers pour les belges",
+        "Fou de Concours — Journaliers": "concours journaliers",
+        "Fou de Concours — Mensuels": "concours mensuels",
+    }
+    rubriques = {}
+    pages = [base, base + "forums/concours-reguliers.26/"]
+    for adresse in pages:
+        try:
+            page = lire(adresse)
+        except Exception:
+            continue
+        for lien_info in page.liens:
+            texte = libelle_fdc_normalise(lien_info.get("titre"))
+            destination = urljoin(adresse, lien_info.get("url") or "")
+            parsed = urlparse(destination)
+            if (parsed.hostname or "").removeprefix("www.") != "foudeconcours.com":
+                continue
+            if "/forums/" not in parsed.path and "/forum/" not in parsed.path:
+                continue
+            if "/threads/" in parsed.path:
+                continue
+            for source, nom in noms.items():
+                if texte == nom or texte.startswith(nom + " "):
+                    rubriques.setdefault(source, destination.split("?")[0].split("#")[0])
+    # La nouvelle structure du forum comporte parfois les sous-rubriques sur
+    # la page 'Concours réguliers' uniquement.
+    return rubriques
+
+
+@st.cache_data(ttl=3600)
+def sources_regulieres():
+    rubriques = decouvrir_rubriques_fdc()
+    noms = ("Fou de Concours — Journaliers", "Fou de Concours — Mensuels")
+    return [(nom, rubriques[nom]) for nom in noms if nom in rubriques], [
+        nom for nom in noms if nom not in rubriques
+    ]
+
+
+def url_sujet_fdc(lien):
+    """Accepte les anciens liens du forum et les nouvelles discussions XenForo."""
+    analyse = urlparse(lien)
+    if (analyse.hostname or "").removeprefix("www.") != "foudeconcours.com":
+        return None
+    chemin = analyse.path.rstrip("/")
+    # Nouveau forum : /threads/titre-du-concours.12345/
+    nouveau = re.match(r"^/threads/[^/]+\.\d+$", chemin, re.I)
+    # Ancien forum : /forum/concours/rubrique/1728415-titre
+    ancien = re.match(r"^/forum/concours/.+/\d{5,}-[^/]+$", chemin, re.I)
+    if not nouveau and not ancien:
+        return None
+    return "https://www.foudeconcours.com" + chemin + "/"
 
 
 # Liens directs confirmés par l'utilisatrice, associés à leur édition précise.
@@ -213,59 +268,60 @@ def date_limite_du_titre(titre):
 def chercher_foudeconcours():
     resultats, erreurs = [], []
     vus = set()
-    regulieres, erreurs_regulieres = sources_regulieres()
-    erreurs.extend(erreurs_regulieres)
-    # Explorer également les pages suivantes des deux grandes rubriques.
-    # La page 1 reste prioritaire ; les doublons sont retirés par URL.
-    rubriques = FDC_SECTIONS + regulieres
-    pages_a_lire = []
-    for source, adresse in rubriques:
-        pages_a_lire.append((source, adresse))
-        if source in ("Fou de Concours — Belgique", "Fou de Concours — Étranger pour les Belges"):
-            pages_a_lire.extend((source, adresse.rstrip("/") + "/page" + str(n)) for n in (2, 3))
-    for source, adresse in pages_a_lire:
-        try:
-            page = lire(adresse)
-            for a in page.liens:
-                titre = " ".join(a["titre"].split())
-                lien = urljoin(adresse, a["url"])
-                path = urlparse(lien).path.rstrip("/")
-                # Les accents d'URL peuvent varier entre les liens et la rubrique.
-                from urllib.parse import unquote
-                chemin_lu = unquote(unquote(path)).casefold()
-                if source == "Fou de Concours — Belgique":
-                    bonne_rubrique = "concours-belges-pour-les-belges/" in chemin_lu
-                elif source == "Fou de Concours — Étranger pour les Belges":
-                    bonne_rubrique = "trangers-pour-les-belges/" in chemin_lu
-                elif source.endswith("Journaliers"):
-                    bonne_rubrique = "/concours-journaliers/" in chemin_lu
-                else:
-                    bonne_rubrique = "/concours-mensuels/" in chemin_lu
-                if not bonne_rubrique:
-                    continue
-                reste = chemin_lu.rsplit("/", 1)[-1]
-                if not re.match(r"^\d+-[^/]+$", reste):
-                    continue
-                if not 12 <= len(titre) <= 190 or lien in vus:
-                    continue
-                # Ne pas proposer les concours organisés sur les réseaux sociaux.
-                # Vérifier le titre et l'adresse du sujet (y compris son slug).
-                texte_reseau = (titre + " " + chemin_lu).casefold()
-                if re.search(r"facebook|face-book|fb\b|instagram|insta\b", texte_reseau):
-                    continue
-                vus.add(lien)
-                resultats.append({
-                    "titre": titre, "url": lien,
-                    "categorie": categorie(titre, ""),
-                    "source": source,
-                    "date_non_confirmee": True,
-                    "date_titre": date_dans_titre(titre),
-                    "limite_calculee": date_limite_du_titre(titre),
-                })
-        except Exception:
-            # Une page supplémentaire inaccessible ne rend pas la rubrique entière absente.
-            if not re.search(r"/page[23]$", adresse):
-                erreurs.append(source)
+    rubriques = decouvrir_rubriques_fdc()
+    sources = (
+        "Fou de Concours — Belgique",
+        "Fou de Concours — Étranger pour les Belges",
+        "Fou de Concours — Journaliers",
+        "Fou de Concours — Mensuels",
+    )
+    for source in sources:
+        adresse = rubriques.get(source)
+        if not adresse:
+            erreurs.append(source)
+            continue
+        # Page 1 en priorité ; pages suivantes si présentes.
+        pages = [adresse]
+        if source in sources[:2]:
+            base = adresse.rstrip("/")
+            # XenForo utilise /page-2, l'ancien forum /page2.
+            if "/forums/" in urlparse(adresse).path:
+                pages.extend((base + "/page-2", base + "/page-3"))
+            else:
+                pages.extend((base + "/page2", base + "/page3"))
+        source_lue = False
+        for numero, url in enumerate(pages):
+            try:
+                page = lire(url)
+                source_lue = True
+                for element in page.liens:
+                    titre = " ".join((element.get("titre") or "").split())
+                    if not 12 <= len(titre) <= 190:
+                        continue
+                    lien = url_sujet_fdc(urljoin(url, element.get("url") or ""))
+                    if not lien or lien in vus:
+                        continue
+                    # Écarter les concours Facebook, Instagram et autres réseaux.
+                    texte_reseau = (titre + " " + lien).casefold()
+                    if re.search(r"facebook|face-book|(^|\W)fb(\W|$)|instagram|(^|\W)ig(\W|$)|tiktok", texte_reseau):
+                        continue
+                    if re.search(r"^(important|reglement|règlement|concours expires|concours expirés)", titre, re.I):
+                        continue
+                    vus.add(lien)
+                    resultats.append({
+                        "titre": titre,
+                        "url": lien,
+                        "categorie": categorie(titre, ""),
+                        "source": source,
+                        "date_non_confirmee": True,
+                        "date_titre": date_dans_titre(titre),
+                        "limite_calculee": date_limite_du_titre(titre),
+                    })
+            except Exception:
+                if numero == 0:
+                    erreurs.append(source)
+        if not source_lue and source not in erreurs:
+            erreurs.append(source)
     return resultats[:180], erreurs
 
 # Sources supplémentaires : pages officielles avec des formulaires sur leur site.
@@ -662,6 +718,8 @@ def afficher_liste_concours():
         st.info("Pour enregistrer et retrouver les concours déjà joués, connecte-toi d'abord dans l'onglet 📒 Participations.")
     if st.button("🔄 Actualiser maintenant", key="rafraichir_forum"):
         chercher_foudeconcours.clear()
+        decouvrir_rubriques_fdc.clear()
+        sources_regulieres.clear()
         chercher_sources_belges.clear()
     liste, erreurs = chercher()
     # Une panne des sites ne doit jamais modifier le repère de nouveautés.
@@ -696,16 +754,16 @@ def afficher_liste_concours():
         st.caption("Tu peux toujours ouvrir les sites directement. La V11 réessaiera à la prochaine actualisation.")
         if any(x.startswith("Fou de Concours") for x in erreurs):
             st.link_button("🌐 Voir les concours belges sur Fou de Concours",
-                           "https://www.foudeconcours.com/forum/concours/concours-belges-pour-les-belges")
+                           "https://www.foudeconcours.com/")
         if "Radio Contact" in erreurs:
             st.link_button("🌐 Voir les concours Radio Contact",
                            "https://www.radiocontact.be/concours/")
         if "Fou de Concours — Journaliers" in erreurs:
             st.link_button("Consulter les journaliers sur le forum",
-                "https://www.foudeconcours.com/forum/concours/concours-r%C3%A3%C2%A9guliers/concours-journaliers")
+                "https://www.foudeconcours.com/forums/concours-reguliers.26/")
         if "Fou de Concours — Mensuels" in erreurs:
             st.link_button("Consulter les mensuels sur le forum",
-                "https://www.foudeconcours.com/forum/concours/concours-r%C3%A3%C2%A9guliers/concours-mensuels")
+                "https://www.foudeconcours.com/forums/concours-reguliers.26/")
     nb_belges = sum(1 for x in liste if x["source"] == "Fou de Concours — Belgique")
     nb_etrangers = sum(1 for x in liste if x["source"] == "Fou de Concours — Étranger pour les Belges")
     nb_journaliers = sum(1 for x in liste if x["source"] == "Fou de Concours — Journaliers")
