@@ -290,6 +290,7 @@ def chercher_foudeconcours():
             else:
                 pages.extend((base + "/page2", base + "/page3"))
         source_lue = False
+        nombre_avant = len(resultats)
         for numero, url in enumerate(pages):
             try:
                 page = lire(url)
@@ -320,7 +321,9 @@ def chercher_foudeconcours():
             except Exception:
                 if numero == 0:
                     erreurs.append(source)
-        if not source_lue and source not in erreurs:
+        # Une page peut répondre avec une page d'accueil ou un blocage
+        # anti-robot : ne pas considérer cela comme une collecte réussie.
+        if (not source_lue or len(resultats) == nombre_avant) and source not in erreurs:
             erreurs.append(source)
     return resultats[:180], erreurs
 
