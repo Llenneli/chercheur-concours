@@ -7,6 +7,7 @@ import re
 import csv
 import io
 import json
+import time
 from concurrent.futures import ThreadPoolExecutor
 from urllib.error import HTTPError, URLError
 
@@ -449,9 +450,24 @@ def requete_supabase(chemin, methode="GET", donnees=None, avec_session=True):
             entetes["Prefer"] = "return=representation"
         return Request(base + chemin, data=corps, headers=entetes, method=methode)
     try:
-        with urlopen(faire_requete(), timeout=18) as reponse:
-            contenu = reponse.read().decode("utf-8")
-            return json.loads(contenu) if contenu else None
+        # Les erreurs 520/502/503/504 peuvent venir d'un serveur intermédiaire.
+        # Réessayer une lecture GET uniquement, jamais une écriture pour éviter
+        # de dupliquer une participation ou une modification de compte.
+        for tentative in range(2 if methode == "GET" else 1):
+            try:
+                with urlopen(faire_requete(), timeout=12) as reponse:
+                    contenu = reponse.read().decode("utf-8")
+                    return json.loads(contenu) if contenu else None
+            except HTTPError as err:
+                if err.code in (520, 502, 503, 504) and tentative == 0 and methode == "GET":
+                    time.sleep(0.7)
+                    continue
+                raise
+            except URLError:
+                if tentative == 0 and methode == "GET":
+                    time.sleep(0.7)
+                    continue
+                raise
     except HTTPError as e:
         if e.code == 401 and avec_session and st.session_state.get("sb_refresh_token"):
             renouveler_session()
@@ -647,12 +663,36 @@ def marquer_nouveaux_comme_vus():
 def charger_participations():
     if not st.session_state.get("sb_access_token"):
         return []
-    donnees = requete_supabase("/rest/v1/participations?select=*&order=created_at.desc")
-    return donnees or []
+    # Un court cache par session évite une requête à chaque clic sur un filtre.
+    maintenant = time.time()
+    cache = st.session_state.get("cache_participations_v11")
+    if (isinstance(cache, dict)
+            and cache.get("jeton") == st.session_state.get("sb_access_token")
+            and maintenant - cache.get("instant", 0) < 90):
+        return list(cache["donnees"])
+    try:
+        donnees = requete_supabase("/rest/v1/participations?select=*&order=created_at.desc") or []
+    except RuntimeError:
+        # Ne jamais traiter une requête échouée comme un carnet vide.
+        if (isinstance(cache, dict)
+                and cache.get("jeton") == st.session_state.get("sb_access_token")):
+            st.session_state.carnet_en_mode_secours_v11 = True
+            return list(cache["donnees"])
+        raise
+    st.session_state.cache_participations_v11 = {
+        "donnees": list(donnees),
+        "instant": maintenant,
+        "jeton": st.session_state.get("sb_access_token"),
+    }
+    st.session_state.carnet_en_mode_secours_v11 = False
+    return donnees
 
 def sauvegarder_participation(ligne):
     champs = {cle: ligne.get(cle, "") for cle in CHAMPS_CARNET}
-    return requete_supabase("/rest/v1/participations", "POST", champs)
+    reponse = requete_supabase("/rest/v1/participations", "POST", champs)
+    # La prochaine lecture doit contenir la participation fraîchement ajoutée.
+    st.session_state.pop("cache_participations_v11", None)
+    return reponse
 
 tab1, tab2, tab3, tab4, tab5 = st.tabs(
     ["🔎 Recherche", "🔗 Mes concours", "💡 Réponses", "🎯 Estimation", "📒 Participations"]
@@ -709,8 +749,11 @@ def afficher_liste_concours():
         try:
             historique = charger_participations()
             historique_ok = True
+            if st.session_state.get("carnet_en_mode_secours_v11"):
+                st.warning("Supabase répond momentanément mal. Les concours joués restent masqués grâce au dernier historique chargé ; les participations récentes seront vérifiées à la reconnexion.")
         except RuntimeError as erreur:
-            st.warning("Le suivi des concours joués est indisponible : " + str(erreur))
+            st.warning("⚠️ Le suivi des concours joués est temporairement inaccessible : " + str(erreur))
+            st.info("Les données du carnet ne sont pas effacées. Évite de rejouer un concours avant le retour de Supabase.")
         try:
             ignores = lire_concours_ignores()
             st.session_state.concours_ignores_v11 = ignores
