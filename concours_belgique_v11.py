@@ -1045,7 +1045,20 @@ def afficher_liste_concours():
                     st.caption("Le lien direct connu correspond à une ancienne édition.")
             else:
                 with st.expander("🔗 Rechercher le lien direct de ce concours"):
-                    st.caption("Lecture de la discussion à la demande pour éviter de ralentir toute la liste.")
+                    st.info(
+                        "🔒 Le nouveau Fou de Concours réserve parfois le lien direct aux membres connectés. "
+                        "La V11 ne peut pas lire une page protégée avec ta connexion Safari."
+                    )
+                    st.link_button(
+                        "🔐 Ouvrir la discussion et me connecter au forum",
+                        concours["url"], key=f"fdc_connexion_{i}"
+                    )
+                    st.caption(
+                        "Sur le forum, connecte-toi puis ouvre le lien de participation dans la discussion. "
+                        "Si tu utilises l’icône de la V11 sur l’écran d’accueil, "
+                        "il peut être nécessaire de te connecter séparément dans Safari."
+                    )
+                    st.caption("Tu peux aussi tenter la recherche automatique ci-dessous ; elle ne fonctionne que si le lien est public.")
                     if st.button("🔎 Chercher le lien direct", key=f"chercher_lien_{i}"):
                         with st.spinner("Recherche du lien direct…"):
                             externes = liens_sans_erreur(concours["url"])
@@ -1059,7 +1072,7 @@ def afficher_liste_concours():
                                 st.link_button("🌐 " + domaine + " (à vérifier)",
                                                externe, key=f"externe_{i}_{j}")
                         else:
-                            st.caption("🔎 Aucun lien direct disponible actuellement. Ouvre la discussion du forum.")
+                            st.caption("🔒 Aucun lien public trouvé. Connecte-toi sur Fou de Concours avec le bouton ci-dessus pour lire la discussion.")
                         st.caption("Vérifie la page et les conditions avant de participer.")
             if not concours.get("lien_direct_officiel"):
                 st.link_button("Voir la discussion sur Fou de Concours", concours["url"], key=f"fdc_{i}")
