@@ -408,10 +408,48 @@ def chercher_sources_belges():
     return trouves[:100], erreurs
 
 
+# Concours ponctuels confirmés sur les pages officielles, avec dates de fin.
+# Ne pas conserver une URL ponctuelle au-delà de son édition.
+CONCOURS_DIRECTS_VERIFIES = [
+    {
+        "titre": "Matelec — Concours de fin d'année (PS5, GTA 6 et lanterne)",
+        "url": "https://www.matelec.be/jeu-concours/concours-ps5-gta6-matelec/",
+        "source": "Matelec",
+        "fin": date(2027, 1, 1),
+    },
+    {
+        "titre": "Info-Lux — Concours de Noël : cadeaux cachés",
+        "url": "https://www.info-lux.com/concours-noel-info-lux/",
+        "source": "Info-Lux",
+        "fin": date(2027, 1, 3),
+    },
+]
+
+
+def concours_officiels_ponctuels():
+    """Pages vérifiées ; le nettoyage des concours passés est automatique."""
+    aujourdhui = date.today()
+    resultats = []
+    for entree in CONCOURS_DIRECTS_VERIFIES:
+        if entree["fin"] < aujourdhui:
+            continue
+        concours = nouveau_concours_direct(
+            entree["titre"], entree["url"], entree["source"]
+        )
+        concours["limite_calculee"] = entree["fin"]
+        concours["date_non_confirmee"] = False
+        resultats.append(concours)
+    return resultats
+
+
 def chercher(inclure_forum=True):
     """Privilégier les liens officiels ; le forum reste facultatif."""
     resultats, erreurs = chercher_sources_belges()
     resultats = list(resultats)
+    liens_officiels = {x["url"].rstrip("/") for x in resultats}
+    for concours in concours_officiels_ponctuels():
+        if concours["url"].rstrip("/") not in liens_officiels:
+            resultats.append(concours)
     if inclure_forum:
         forum, erreurs_forum = chercher_foudeconcours()
         erreurs += erreurs_forum
@@ -813,7 +851,7 @@ def statut_deja_joue(concours, historique, aujourdhui):
 def afficher_liste_concours():
     st.subheader("🔎 Concours ouverts aux Belges")
     st.caption("✅ V11 — Concours officiels en priorité, Fou de Concours facultatif (sans Qu4tre)")
-    st.caption("Sources officielles : Radio Contact, Nostalgie, FUN Radio et NRJ Belgique. Mise à jour toutes les 30 minutes.")
+    st.caption("Sources officielles : Radio Contact, Nostalgie, FUN Radio, NRJ Belgique et une sélection de concours vérifiés. Mise à jour toutes les 30 minutes.")
     mode_concours = st.radio(
         "Où chercher les concours ?",
         ["🔗 Liens directs des organisateurs", "🌐 Liens directs + Fou de Concours"],
@@ -948,9 +986,11 @@ def afficher_liste_concours():
     nb_nostalgie = sum(1 for x in liste if x["source"] == "Nostalgie")
     nb_funradio = sum(1 for x in liste if x["source"] == "FUN Radio")
     nb_nrj = sum(1 for x in liste if x["source"] == "NRJ Belgique")
+    nb_autres_directs = sum(1 for x in liste if x["source"] in ("Matelec", "Info-Lux"))
     st.caption(
         f"Trouvés : {nb_radio} Radio Contact, {nb_nostalgie} Nostalgie, "
-        f"{nb_funradio} FUN Radio, {nb_nrj} NRJ Belgique ; {nb_belges} belges FDC, "
+        f"{nb_funradio} FUN Radio, {nb_nrj} NRJ Belgique, "
+        f"{nb_autres_directs} autres liens officiels vérifiés ; {nb_belges} belges FDC, "
         f"{nb_etrangers} étrangers FDC, {nb_journaliers} journaliers FDC, "
         f"{nb_mensuels} mensuels FDC (avant filtrage)."
     )
@@ -962,7 +1002,7 @@ def afficher_liste_concours():
     affichables = []
     for concours in liste:
         if origine == "Organisés en Belgique" and concours["source"] not in (
-            "Fou de Concours — Belgique", "Radio Contact", "Nostalgie", "FUN Radio", "NRJ Belgique"
+            "Fou de Concours — Belgique", "Radio Contact", "Nostalgie", "FUN Radio", "NRJ Belgique", "Matelec", "Info-Lux"
         ):
             continue
         if origine == "Organisés à l'étranger" and concours["source"] != "Fou de Concours — Étranger pour les Belges":
