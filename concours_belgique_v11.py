@@ -334,6 +334,7 @@ SOURCES_BELGES_DIRECTES = [
     ("Radio Contact", "https://www.radiocontact.be/concours/"),
     ("Nostalgie", "https://www.nostalgie.be/concours"),
     ("FUN Radio", "https://www.funradio.be/concours/"),
+    ("NRJ Belgique", "https://www.nrj.be/concours"),
 ]
 
 
@@ -372,6 +373,7 @@ def chercher_sources_belges():
                     "Radio Contact": "radiocontact.be",
                     "Nostalgie": "nostalgie.be",
                     "FUN Radio": "funradio.be",
+                    "NRJ Belgique": "nrj.be",
                 }[source]
                 domaine_ok = domaine.removeprefix("www.") == domaine_attendu
                 if source == "Radio Contact":
@@ -379,13 +381,13 @@ def chercher_sources_belges():
                         domaine_ok and chemin.startswith("/concours/")
                         and chemin not in ("/concours/past", "/concours/actifs")
                     )
-                elif source == "Nostalgie":
-                    # Uniquement les fiches de concours, pas la navigation générale.
+                elif source in ("Nostalgie", "NRJ Belgique"):
+                    # Uniquement les fiches numérotées : pas les menus ou index.
                     valide = domaine_ok and bool(re.match(r"^/concours/\d+(/|$)", chemin))
                 else:
                     # Liens de fiches de concours, hors page d'index.
                     valide = domaine_ok and chemin.startswith("/concours/") and chemin != "/concours"
-                if source in ("Nostalgie", "FUN Radio") and (
+                if source in ("Nostalgie", "FUN Radio", "NRJ Belgique") and (
                     lien.rstrip("/") == adresse.rstrip("/")
                 ):
                     valide = False
@@ -811,7 +813,7 @@ def statut_deja_joue(concours, historique, aujourdhui):
 def afficher_liste_concours():
     st.subheader("🔎 Concours ouverts aux Belges")
     st.caption("✅ V11 — Concours officiels en priorité, Fou de Concours facultatif (sans Qu4tre)")
-    st.caption("Sources officielles : Radio Contact, Nostalgie, FUN Radio. Mise à jour toutes les 30 minutes.")
+    st.caption("Sources officielles : Radio Contact, Nostalgie, FUN Radio et NRJ Belgique. Mise à jour toutes les 30 minutes.")
     mode_concours = st.radio(
         "Où chercher les concours ?",
         ["🔗 Liens directs des organisateurs", "🌐 Liens directs + Fou de Concours"],
@@ -825,7 +827,7 @@ def afficher_liste_concours():
     origine = st.selectbox(
         "Origine des concours",
         ["Tous les concours pour les Belges", "Organisés en Belgique", "Organisés à l'étranger",
-         "Journaliers", "Mensuels", "Radio Contact", "Nostalgie", "FUN Radio"],
+         "Journaliers", "Mensuels", "Radio Contact", "Nostalgie", "FUN Radio", "NRJ Belgique"],
         key="origine_forum_sans_qu4tre_v11"
     )
     cat = st.selectbox("Catégorie", CATEGORIES, key="cat_forum")
@@ -945,9 +947,10 @@ def afficher_liste_concours():
     nb_radio = sum(1 for x in liste if x["source"] == "Radio Contact")
     nb_nostalgie = sum(1 for x in liste if x["source"] == "Nostalgie")
     nb_funradio = sum(1 for x in liste if x["source"] == "FUN Radio")
+    nb_nrj = sum(1 for x in liste if x["source"] == "NRJ Belgique")
     st.caption(
         f"Trouvés : {nb_radio} Radio Contact, {nb_nostalgie} Nostalgie, "
-        f"{nb_funradio} FUN Radio ; {nb_belges} belges FDC, "
+        f"{nb_funradio} FUN Radio, {nb_nrj} NRJ Belgique ; {nb_belges} belges FDC, "
         f"{nb_etrangers} étrangers FDC, {nb_journaliers} journaliers FDC, "
         f"{nb_mensuels} mensuels FDC (avant filtrage)."
     )
@@ -959,7 +962,7 @@ def afficher_liste_concours():
     affichables = []
     for concours in liste:
         if origine == "Organisés en Belgique" and concours["source"] not in (
-            "Fou de Concours — Belgique", "Radio Contact", "Nostalgie", "FUN Radio"
+            "Fou de Concours — Belgique", "Radio Contact", "Nostalgie", "FUN Radio", "NRJ Belgique"
         ):
             continue
         if origine == "Organisés à l'étranger" and concours["source"] != "Fou de Concours — Étranger pour les Belges":
@@ -968,7 +971,7 @@ def afficher_liste_concours():
             continue
         if origine == "Mensuels" and concours["source"] != "Fou de Concours — Mensuels":
             continue
-        if origine in ("Radio Contact", "Nostalgie", "FUN Radio") and concours["source"] != origine:
+        if origine in ("Radio Contact", "Nostalgie", "FUN Radio", "NRJ Belgique") and concours["source"] != origine:
             continue
         limite = concours.get("limite_calculee")
         if masquer and limite and limite < aujourdhui and concours["source"] not in (
