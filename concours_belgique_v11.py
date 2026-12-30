@@ -423,6 +423,18 @@ CONCOURS_DIRECTS_VERIFIES = [
         "source": "Info-Lux",
         "fin": date(2027, 1, 3),
     },
+    {
+        "titre": "CarCentrale — Gagnez 2 entrées pour le Salon de l'Auto 2027",
+        "url": "https://carcentrale.be/fr/concours-salon-auto",
+        "source": "CarCentrale",
+        "fin": date(2027, 1, 3),
+    },
+    {
+        "titre": "Flaronis — Gagnez un appareil DOMO (participation gratuite possible par e-mail)",
+        "url": "https://flaronis.com/en/pages/concours-domo",
+        "source": "Flaronis",
+        "fin": date(2027, 1, 28),
+    },
 ]
 
 
@@ -986,7 +998,7 @@ def afficher_liste_concours():
     nb_nostalgie = sum(1 for x in liste if x["source"] == "Nostalgie")
     nb_funradio = sum(1 for x in liste if x["source"] == "FUN Radio")
     nb_nrj = sum(1 for x in liste if x["source"] == "NRJ Belgique")
-    nb_autres_directs = sum(1 for x in liste if x["source"] in ("Matelec", "Info-Lux"))
+    nb_autres_directs = sum(1 for x in liste if x["source"] in ("Matelec", "Info-Lux", "CarCentrale", "Flaronis", "CarCentrale", "Flaronis"))
     st.caption(
         f"Trouvés : {nb_radio} Radio Contact, {nb_nostalgie} Nostalgie, "
         f"{nb_funradio} FUN Radio, {nb_nrj} NRJ Belgique, "
@@ -1112,7 +1124,12 @@ def afficher_liste_concours():
             if concours.get("lien_direct_officiel"):
                 st.link_button("🌐 Ouvrir la page officielle du concours",
                                concours["url"], key=f"radio_{i}")
-                st.caption("Vérifie les dates et les conditions sur le site officiel : un compte ou un SMS payant peut être nécessaire.")
+                if concours["source"] == "Flaronis":
+                    st.caption("Participation gratuite possible par e-mail ou inscription newsletter. Vérifie les conditions officielles avant de participer.")
+                elif concours["source"] == "CarCentrale":
+                    st.caption("Formulaire gratuit : confirme ta participation par e-mail. Une seule participation par personne.")
+                else:
+                    st.caption("Vérifie les dates et les conditions sur le site officiel : un compte ou un SMS payant peut être nécessaire.")
             elif lien_confirme:
                 if lien_confirme["fin"] >= aujourdhui:
                     st.link_button("🌐 Participer directement sur Moustique",
