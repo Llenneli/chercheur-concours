@@ -381,7 +381,7 @@ def chercher_sources_belges():
                     )
                 elif source == "Nostalgie":
                     # Uniquement les fiches de concours, pas la navigation générale.
-                    valide = domaine_ok and bool(re.match(r"^/concours/\\d+(/|$)", chemin))
+                    valide = domaine_ok and bool(re.match(r"^/concours/\d+(/|$)", chemin))
                 else:
                     # Liens de fiches de concours, hors page d'index.
                     valide = domaine_ok and chemin.startswith("/concours/") and chemin != "/concours"
